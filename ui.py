@@ -4,18 +4,14 @@ import sys
 import pygame
 
 from game_logic import (
-    ALL_CELLS,
-    PLAYER_START,
-    AI_START,
+    LEVELS,
     ai_easy_move,
     ai_hard_move,
     apply_move,
     fresh_state,
-    hex_points,
     is_stuck,
     legal_moves,
     other_side,
-    pixel,
     point_in_polygon,
 )
 
@@ -34,6 +30,7 @@ PLAYER_COLOR = (79, 216, 196)
 RIVAL_COLOR = (255, 149, 82)
 WRECK_COLOR = (185, 140, 255)
 CRYSTAL_COLOR = (255, 93, 162)
+HAZARD_COLOR = (255, 93, 93)
 COLLAPSED_FILL = (32, 20, 28)
 COLLAPSED_BORDER = (74, 32, 48)
 GOOD = (99, 230, 163)
@@ -43,9 +40,9 @@ CELL_FILL = (11, 17, 32)
 # ----------------------------------------------------------------------
 # Layout
 # ----------------------------------------------------------------------
-WIDTH, HEIGHT = 1000, 700
-MAP_PANEL = pygame.Rect(20, 70, 660, 560)
-SIDE_PANEL = pygame.Rect(700, 70, 280, 560)
+WIDTH, HEIGHT = 1000, 730
+MAP_PANEL = pygame.Rect(20, 100, 660, 560)
+SIDE_PANEL = pygame.Rect(700, 100, 280, 560)
 
 
 class Button:
@@ -89,16 +86,25 @@ class Game:
         self.font_hex_label = pygame.font.SysFont("arial", 11, bold=True)
 
         self.difficulty = "hard"
-        self.btn_new = Button((820, 20, 140, 32), "\u21bb New Game", primary=True)
-        self.btn_easy = Button((580, 20, 100, 32), "Easy")
-        self.btn_hard = Button((690, 20, 100, 32), "Hard")
+        self.level = "medium"
+
+        # row 1: rival difficulty
+        self.btn_easy = Button((560, 14, 90, 28), "Easy")
+        self.btn_hard = Button((656, 14, 90, 28), "Hard")
+        # row 2: board size ("levels")
+        self.btn_small = Button((560, 48, 90, 28), "Small")
+        self.btn_medium = Button((656, 48, 90, 28), "Medium")
+        self.btn_large = Button((752, 48, 90, 28), "Large")
+        # spans both rows
+        self.btn_new = Button((860, 14, 120, 62), "\u21bb New Game", primary=True)
 
         self.start_new_game()
 
     # ---------------- game lifecycle ----------------
 
     def start_new_game(self):
-        self.state = fresh_state(self.difficulty)
+        # seed=None -> a genuinely fresh random board every time
+        self.state = fresh_state(self.difficulty, self.level, seed=None)
         self.log = [("sys", "Salvage run begins. You move first.")]
         self.ai_thinking = False
         self.ai_wait_until = 0
@@ -142,6 +148,14 @@ class Game:
             self.ai_wait_until = pygame.time.get_ticks() + 500
         # else: it's the player's turn — just wait for a click.
 
+    @staticmethod
+    def move_result_text(gained):
+        if gained > 0:
+            return f" — banked {gained} salvage."
+        if gained < 0:
+            return f" — lost {abs(gained)} salvage to a wormhole!"
+        return "."
+
     def player_move(self, to_key):
         if self.state["over"] or self.ai_thinking:
             return
@@ -149,8 +163,7 @@ class Game:
         if to_key not in moves:
             return
         gained = apply_move(self.state, "player", to_key)
-        suffix = f" — banked {gained} salvage." if gained else "."
-        self.add_log("you", f"You moved to {to_key}{suffix}")
+        self.add_log("you", f"You moved to {to_key}{self.move_result_text(gained)}")
         self.proceed("ai")
 
     def run_ai_turn(self):
@@ -159,8 +172,7 @@ class Game:
         else:
             to, note = ai_easy_move(self.state)
         gained = apply_move(self.state, "ai", to)
-        suffix = f" — banked {gained} salvage." if gained else "."
-        line = f"Rival moved to {to}{suffix}"
+        line = f"Rival moved to {to}{self.move_result_text(gained)}"
         if note:
             line += f" ({note})"
         self.add_log("rival", line)
@@ -183,15 +195,21 @@ class Game:
             self.difficulty = "hard"
             self.start_new_game()
             return
+        for btn, level in ((self.btn_small, "small"), (self.btn_medium, "medium"), (self.btn_large, "large")):
+            if btn.clicked(pos) and self.level != level:
+                self.level = level
+                self.start_new_game()
+                return
 
         if self.state["over"] or self.ai_thinking:
             return
+        grid = self.state["grid"]
         moves = set(legal_moves(self.state, "player"))
-        for c in ALL_CELLS:
+        for c in grid.cells:
             if c not in moves:
                 continue
-            cx, cy = pixel(*c)
-            poly = hex_points(cx, cy)
+            cx, cy = grid.pixel(*c)
+            poly = grid.hex_points(cx, cy)
             if point_in_polygon(pos, poly):
                 self.player_move(c)
                 return
@@ -209,28 +227,36 @@ class Game:
         self.screen.blit(title, (20, 14))
         self.screen.blit(title2, (20 + title.get_width(), 14))
         sub = self.font_sub.render(
-            "The wreck collapses behind you. Get trapped and you sit out \u2014 the other ship keeps going.",
+            "The wreck collapses behind you. Wormholes bite back. Get trapped and you sit out.",
             True, TEXT_DIM,
         )
         self.screen.blit(sub, (20, 44))
+        level_label = LEVELS[self.level][2]
+        board_txt = self.font_small.render(
+            f"Board: {level_label}  \u00b7  Rival: {self.difficulty.title()}", True, TEXT_DIMMER
+        )
+        self.screen.blit(board_txt, (20, 68))
 
         self.btn_easy.active = self.difficulty == "easy"
         self.btn_hard.active = self.difficulty == "hard"
-        self.btn_easy.draw(self.screen, self.font_small)
-        self.btn_hard.draw(self.screen, self.font_small)
-        self.btn_new.draw(self.screen, self.font_small)
-        pygame.draw.line(self.screen, BORDER, (20, 62), (WIDTH - 20, 62), 1)
+        self.btn_small.active = self.level == "small"
+        self.btn_medium.active = self.level == "medium"
+        self.btn_large.active = self.level == "large"
+        for btn in (self.btn_easy, self.btn_hard, self.btn_small, self.btn_medium, self.btn_large, self.btn_new):
+            btn.draw(self.screen, self.font_small)
+        pygame.draw.line(self.screen, BORDER, (20, 92), (WIDTH - 20, 92), 1)
 
     def draw_map_panel(self):
         pygame.draw.rect(self.screen, PANEL, MAP_PANEL, border_radius=12)
         pygame.draw.rect(self.screen, BORDER, MAP_PANEL, width=1, border_radius=12)
 
+        grid = self.state["grid"]
         can_move = not self.state["over"] and not self.ai_thinking
         move_targets = set(legal_moves(self.state, "player")) if can_move else set()
 
-        for c in ALL_CELLS:
-            cx, cy = pixel(*c)
-            poly = hex_points(cx, cy)
+        for c in grid.cells:
+            cx, cy = grid.pixel(*c)
+            poly = grid.hex_points(cx, cy)
             collapsed = c in self.state["collapsed"]
             val = self.state["values"].get(c, 0)
             fill = CELL_FILL
@@ -239,10 +265,12 @@ class Game:
 
             if collapsed:
                 fill, border = COLLAPSED_FILL, COLLAPSED_BORDER
-            elif c == PLAYER_START and c != self.state["player_pos"]:
+            elif c == grid.player_start and c != self.state["player_pos"]:
                 fill, border = (14, 34, 32), (40, 90, 84)
-            elif c == AI_START and c != self.state["ai_pos"]:
+            elif c == grid.ai_start and c != self.state["ai_pos"]:
                 fill, border = (36, 26, 16), (90, 62, 40)
+            elif val < 0:
+                fill, border = (46, 20, 20), HAZARD_COLOR
             elif val > 0:
                 if val >= 4:
                     fill, border = (40, 20, 32), CRYSTAL_COLOR
@@ -256,15 +284,19 @@ class Game:
             pygame.draw.polygon(self.screen, fill, poly)
             pygame.draw.polygon(self.screen, border, poly, width=width)
 
-            if not collapsed and val > 0:
-                label_color = CRYSTAL_COLOR if val >= 4 else WRECK_COLOR
-                tag = ("C" if val >= 4 else "W") + str(val)
+            if not collapsed and val != 0:
+                if val < 0:
+                    label_color, tag = HAZARD_COLOR, "H" + str(val)
+                elif val >= 4:
+                    label_color, tag = CRYSTAL_COLOR, "C" + str(val)
+                else:
+                    label_color, tag = WRECK_COLOR, "W" + str(val)
                 txt = self.font_hex_label.render(tag, True, label_color)
                 self.screen.blit(txt, txt.get_rect(center=(cx, cy)))
 
         # ships
-        yx, yy = pixel(*self.state["player_pos"])
-        rx, ry = pixel(*self.state["ai_pos"])
+        yx, yy = grid.pixel(*self.state["player_pos"])
+        rx, ry = grid.pixel(*self.state["ai_pos"])
         pygame.draw.circle(self.screen, PLAYER_COLOR, (int(yx), int(yy)), 11)
         yl = self.font.render("Y", True, (4, 17, 13))
         self.screen.blit(yl, yl.get_rect(center=(yx, yy)))
@@ -280,15 +312,16 @@ class Game:
             (RIVAL_COLOR, "Rival ship"),
             (WRECK_COLOR, "Wreck (W)"),
             (CRYSTAL_COLOR, "High-value crystal (C)"),
+            (HAZARD_COLOR, "Wormhole (H) — costs salvage"),
             (COLLAPSED_BORDER, "Collapsed — impassable"),
         ]
-        x = MAP_PANEL.left + 20
+        x = MAP_PANEL.left + 16
         y = MAP_PANEL.bottom - 26
         for color, label in items:
             pygame.draw.rect(self.screen, color, (x, y + 3, 9, 9), border_radius=2)
             txt = self.font_small.render(label, True, TEXT_DIM)
             self.screen.blit(txt, (x + 14, y))
-            x += 14 + txt.get_width() + 16
+            x += 14 + txt.get_width() + 14
 
     def draw_side_panel(self):
         card_h = 56
@@ -306,7 +339,8 @@ class Game:
             self.screen.blit(name_txt, (rect.x + 28, rect.y + 10))
             path_txt = self.font_small.render(f"{moves} open path{'s' if moves != 1 else ''}", True, TEXT_DIM)
             self.screen.blit(path_txt, path_txt.get_rect(topright=(rect.right - 14, rect.y + 30)))
-            bank_txt = self.font_bank.render(str(banked), True, TEXT)
+            bank_color = TEXT if banked >= 0 else HAZARD_COLOR
+            bank_txt = self.font_bank.render(str(banked), True, bank_color)
             self.screen.blit(bank_txt, bank_txt.get_rect(topright=(rect.right - 14, rect.y + 10)))
 
         status_y = ai_card.bottom + 14

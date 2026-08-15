@@ -2,52 +2,63 @@ import math
 import random
 
 # ----------------------------------------------------------------------
-# Hex grid (axial coordinates, pointy-top, radius 3)
+# Hex grid (axial coordinates, pointy-top)
 # ----------------------------------------------------------------------
-RADIUS = 3
-HEX_SIZE = 34
-MAP_CX, MAP_CY = 335, 250
-
 DIRS = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
 
-
-def all_cells():
-    cells = []
-    for q in range(-RADIUS, RADIUS + 1):
-        for r in range(-RADIUS, RADIUS + 1):
-            s = -q - r
-            if max(abs(q), abs(r), abs(s)) <= RADIUS:
-                cells.append((q, r))
-    return cells
+# level key -> (radius, hex_size, display label)
+LEVELS = {
+    "small": (2, 46, "Small"),
+    "medium": (3, 34, "Medium"),
+    "large": (4, 26, "Large"),
+}
+DEFAULT_LEVEL = "medium"
 
 
-ALL_CELLS = all_cells()
-ALL_KEYS = set(ALL_CELLS)
+class HexGrid:
+    """All the geometry for one radius/hex-size combo. Immutable once
+    built, so game states can share a single instance instead of copying
+    grid geometry on every clone."""
 
+    def __init__(self, radius, hex_size, center=(335, 250)):
+        self.radius = radius
+        self.hex_size = hex_size
+        self.cx, self.cy = center
+        self.cells = self._all_cells()
+        self.cell_set = set(self.cells)
+        self.player_start = (-radius, 0)
+        self.ai_start = (radius, 0)
 
-def neighbors_of(q, r):
-    out = []
-    for dq, dr in DIRS:
-        n = (q + dq, r + dr)
-        if n in ALL_KEYS:
-            out.append(n)
-    return out
+    def _all_cells(self):
+        cells = []
+        for q in range(-self.radius, self.radius + 1):
+            for r in range(-self.radius, self.radius + 1):
+                s = -q - r
+                if max(abs(q), abs(r), abs(s)) <= self.radius:
+                    cells.append((q, r))
+        return cells
 
+    def neighbors_of(self, q, r):
+        out = []
+        for dq, dr in DIRS:
+            n = (q + dq, r + dr)
+            if n in self.cell_set:
+                out.append(n)
+        return out
 
-def pixel(q, r):
-    """Axial hex coords -> screen pixel coords (pointy-top layout)."""
-    x = MAP_CX + HEX_SIZE * math.sqrt(3) * (q + r / 2)
-    y = MAP_CY + HEX_SIZE * 1.5 * r
-    return (x, y)
+    def pixel(self, q, r):
+        """Axial hex coords -> screen pixel coords (pointy-top layout)."""
+        x = self.cx + self.hex_size * math.sqrt(3) * (q + r / 2)
+        y = self.cy + self.hex_size * 1.5 * r
+        return (x, y)
 
-
-def hex_points(cx, cy):
-    """Six corner points of a pointy-top hexagon centered at (cx, cy)."""
-    pts = []
-    for i in range(6):
-        a = math.radians(60 * i - 30)
-        pts.append((cx + HEX_SIZE * 0.94 * math.cos(a), cy + HEX_SIZE * 0.94 * math.sin(a)))
-    return pts
+    def hex_points(self, cx, cy):
+        """Six corner points of a pointy-top hexagon centered at (cx, cy)."""
+        pts = []
+        for i in range(6):
+            a = math.radians(60 * i - 30)
+            pts.append((cx + self.hex_size * 0.94 * math.cos(a), cy + self.hex_size * 0.94 * math.sin(a)))
+        return pts
 
 
 def point_in_polygon(pt, poly):
@@ -65,30 +76,70 @@ def point_in_polygon(pt, poly):
     return inside
 
 
-PLAYER_START = (-3, 0)
-AI_START = (3, 0)
-
-VALUES = {
-    (0, -3): 3, (0, 3): 3, (2, -3): 2, (-2, 3): 2, (-1, -2): 4, (1, 2): 4,
-    (3, -3): 2, (-3, 3): 2, (1, -3): 3, (-1, 3): 3, (-2, -1): 5, (2, 1): 5, (0, 0): 4,
-}
-
 SEARCH_DEPTH = 6
+
+# ----------------------------------------------------------------------
+# Board generation — every cell is rolled independently, so the two
+# starting positions are NOT guaranteed anything like an even split.
+# ----------------------------------------------------------------------
+
+SALVAGE_POOL = [2, 2, 3, 3, 3, 4, 4, 5]     # wrecks (2-3) more common than crystals (4-5)
+WORMHOLE_POOL = [-2, -3, -3, -4]
+CENTER_POOL = [3, 4, 4, 5, -3]               # the contested center tile is usually worth fighting for
+
+
+def generate_board(grid, seed=None):
+    rng = random.Random(seed)
+    cells = set(grid.cells)
+    cells.discard(grid.player_start)
+    cells.discard(grid.ai_start)
+
+    center = (0, 0)
+    has_center = center in cells
+    cells.discard(center)
+
+    pool = list(cells)
+    rng.shuffle(pool)
+
+    values = {}
+    n = len(pool)
+    n_salvage = max(1, round(n * 0.32))
+    n_wormhole = max(1, round(n * 0.14))
+
+    idx = 0
+    for _ in range(min(n_salvage, n - idx)):
+        c = pool[idx]
+        idx += 1
+        values[c] = rng.choice(SALVAGE_POOL)
+    for _ in range(min(n_wormhole, n - idx)):
+        c = pool[idx]
+        idx += 1
+        values[c] = rng.choice(WORMHOLE_POOL)
+
+    if has_center:
+        values[center] = rng.choice(CENTER_POOL)
+
+    return values
+
 
 # ----------------------------------------------------------------------
 # Core game state (plain dict so cloning for search is cheap & explicit)
 # ----------------------------------------------------------------------
 
 
-def fresh_state(difficulty):
+def fresh_state(difficulty, level=DEFAULT_LEVEL, seed=None):
+    radius, hex_size, _ = LEVELS[level]
+    grid = HexGrid(radius, hex_size)
     return {
         "difficulty": difficulty,
+        "level": level,
         "over": False,
-        "player_pos": PLAYER_START,
-        "ai_pos": AI_START,
+        "grid": grid,
+        "player_pos": grid.player_start,
+        "ai_pos": grid.ai_start,
         "player_banked": 0,
         "ai_banked": 0,
-        "values": dict(VALUES),
+        "values": generate_board(grid, seed=seed),
         "collapsed": set(),
     }
 
@@ -96,7 +147,9 @@ def fresh_state(difficulty):
 def clone_state(st):
     return {
         "difficulty": st["difficulty"],
+        "level": st["level"],
         "over": st["over"],
+        "grid": st["grid"],  # immutable for the life of the game — share, don't copy
         "player_pos": st["player_pos"],
         "ai_pos": st["ai_pos"],
         "player_banked": st["player_banked"],
@@ -106,27 +159,28 @@ def clone_state(st):
     }
 
 
+def other_side(who):
+    return "ai" if who == "player" else "player"
+
+
 def legal_moves(st, who):
-    opp = "ai" if who == "player" else "player"
+    opp = other_side(who)
     q, r = st[who + "_pos"]
     opp_pos = st[opp + "_pos"]
-    return [n for n in neighbors_of(q, r) if n not in st["collapsed"] and n != opp_pos]
+    return [n for n in st["grid"].neighbors_of(q, r) if n not in st["collapsed"] and n != opp_pos]
 
 
 def is_stuck(st, who):
     return not legal_moves(st, who)
 
 
-def other_side(who):
-    return "ai" if who == "player" else "player"
-
-
 def apply_move(st, who, to):
     st["collapsed"].add(st[who + "_pos"])
     st[who + "_pos"] = to
     gained = 0
-    if st["values"].get(to, 0) > 0:
-        gained = st["values"][to]
+    val = st["values"].get(to, 0)
+    if val != 0:
+        gained = val
         st[who + "_banked"] += gained
         st["values"][to] = 0
     return gained

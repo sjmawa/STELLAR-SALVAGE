@@ -104,7 +104,9 @@ class Game:
 
     def start_new_game(self):
         # seed=None -> a genuinely fresh random board every time
-        self.state = fresh_state(self.difficulty, self.level, seed=None)
+        # center the hex grid on the actual map panel, not a hardcoded point,
+        # so the board never overflows into the header or side panel
+        self.state = fresh_state(self.difficulty, self.level, seed=None, center=MAP_PANEL.center)
         self.log = [("sys", "Salvage run begins. You move first.")]
         self.ai_thinking = False
         self.ai_wait_until = 0
@@ -315,13 +317,30 @@ class Game:
             (HAZARD_COLOR, "Wormhole (H) — costs salvage"),
             (COLLAPSED_BORDER, "Collapsed — impassable"),
         ]
-        x = MAP_PANEL.left + 16
-        y = MAP_PANEL.bottom - 26
-        for color, label in items:
-            pygame.draw.rect(self.screen, color, (x, y + 3, 9, 9), border_radius=2)
-            txt = self.font_small.render(label, True, TEXT_DIM)
-            self.screen.blit(txt, (x + 14, y))
-            x += 14 + txt.get_width() + 14
+        # lay items out left-to-right, wrapping to a new row instead of
+        # running off the panel/window edge when the labels don't fit
+        max_width = MAP_PANEL.width - 32
+        rendered = [(color, self.font_small.render(label, True, TEXT_DIM)) for color, label in items]
+        rows, row, row_w = [], [], 0
+        for color, txt in rendered:
+            item_w = 14 + txt.get_width() + 14
+            if row and row_w + item_w > max_width:
+                rows.append(row)
+                row, row_w = [], 0
+            row.append((color, txt, item_w))
+            row_w += item_w
+        if row:
+            rows.append(row)
+
+        row_h = 18
+        y = MAP_PANEL.bottom - 12 - row_h * len(rows)
+        for row in rows:
+            x = MAP_PANEL.left + 16
+            for color, txt, item_w in row:
+                pygame.draw.rect(self.screen, color, (x, y + 3, 9, 9), border_radius=2)
+                self.screen.blit(txt, (x + 14, y))
+                x += item_w
+            y += row_h
 
     def draw_side_panel(self):
         card_h = 56

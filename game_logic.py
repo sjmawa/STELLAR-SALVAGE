@@ -7,10 +7,14 @@ import random
 DIRS = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
 
 # level key -> (radius, hex_size, display label)
+# hex_size is chosen per-radius so the board just fits inside the map
+# panel (vertical space is the binding constraint since the panel is
+# wider than it is tall) — see the sizing check in the repo notes if
+# you tweak MAP_PANEL dimensions later.
 LEVELS = {
-    "small": (2, 46, "Small"),
-    "medium": (3, 34, "Medium"),
-    "large": (4, 26, "Large"),
+    "small": (4, 31, "Small"),
+    "medium": (5, 25, "Medium"),
+    "large": (6, 21, "Large"),
 }
 DEFAULT_LEVEL = "medium"
 
@@ -127,9 +131,9 @@ def generate_board(grid, seed=None):
 # ----------------------------------------------------------------------
 
 
-def fresh_state(difficulty, level=DEFAULT_LEVEL, seed=None):
+def fresh_state(difficulty, level=DEFAULT_LEVEL, seed=None, center=None):
     radius, hex_size, _ = LEVELS[level]
-    grid = HexGrid(radius, hex_size)
+    grid = HexGrid(radius, hex_size, center=center) if center else HexGrid(radius, hex_size)
     return {
         "difficulty": difficulty,
         "level": level,

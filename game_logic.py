@@ -1,9 +1,8 @@
 import math
 import random
 
-# ----------------------------------------------------------------------
 # Hex grid (axial coordinates, pointy-top)
-# ----------------------------------------------------------------------
+
 DIRS = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
 
 # level key -> (radius, hex_size, display label)
@@ -51,7 +50,6 @@ class HexGrid:
         return out
 
     def pixel(self, q, r):
-        """Axial hex coords -> screen pixel coords (pointy-top layout)."""
         x = self.cx + self.hex_size * math.sqrt(3) * (q + r / 2)
         y = self.cy + self.hex_size * 1.5 * r
         return (x, y)
@@ -82,10 +80,9 @@ def point_in_polygon(pt, poly):
 
 SEARCH_DEPTH = 6
 
-# ----------------------------------------------------------------------
 # Board generation — every cell is rolled independently, so the two
 # starting positions are NOT guaranteed anything like an even split.
-# ----------------------------------------------------------------------
+
 
 SALVAGE_POOL = [2, 2, 3, 3, 3, 4, 4, 5]     # wrecks (2-3) more common than crystals (4-5)
 WORMHOLE_POOL = [-2, -3, -3, -4]
@@ -126,9 +123,8 @@ def generate_board(grid, seed=None):
     return values
 
 
-# ----------------------------------------------------------------------
 # Core game state (plain dict so cloning for search is cheap & explicit)
-# ----------------------------------------------------------------------
+
 
 
 def fresh_state(difficulty, level=DEFAULT_LEVEL, seed=None, center=None):
@@ -189,11 +185,7 @@ def apply_move(st, who, to):
         st["values"][to] = 0
     return gained
 
-
-# ----------------------------------------------------------------------
 # Minimax with alpha-beta pruning
-# ----------------------------------------------------------------------
-
 
 def evaluate(st):
     ai_mob = len(legal_moves(st, "ai"))
@@ -209,11 +201,6 @@ def minimax(st, depth, alpha, beta, turn, counter):
     counter[0] += 1
     moves = legal_moves(st, turn)
     if not moves:
-        # `turn` is stranded. If the other side is stranded too, the run
-        # is over. Otherwise their turn is skipped (for free — no depth
-        # spent) and play passes straight to the other side, who keeps
-        # moving solo until they either bank more salvage or get stuck
-        # themselves.
         opp = other_side(turn)
         if not legal_moves(st, opp):
             return terminal_evaluate(st)
